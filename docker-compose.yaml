@@ -1,0 +1,171 @@
+﻿version: "3.9"
+
+services:
+
+  # =========================
+  # SQL Server partagé (UserService + ProductService)
+  # =========================
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: sqlserver
+    environment:
+      SA_PASSWORD: "Your_password123"
+      ACCEPT_EULA: "Y"
+    ports:
+      - "1433:1433"
+    networks:
+      - eshop-network
+    healthcheck:
+      test: ["CMD", "/opt/mssql-tools/bin/sqlcmd", "-S", "localhost", "-U", "sa", "-P", "Your_password123", "-Q", "SELECT 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # =========================
+  # MongoDB partagé (CartService + WishlistService)
+  # =========================
+  mongo:
+    image: mongo:6.0
+    container_name: mongo
+    ports:
+      - "27017:27017"
+    networks:
+      - eshop-network
+    volumes:
+      - mongo-data:/data/db
+
+  # =========================
+  # Zookeeper pour Kafka
+  # =========================
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.7.5-1-ubi8
+    container_name: zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    ports:
+      - "2181:2181"
+    networks:
+      - eshop-network
+
+  # =========================
+  # Kafka
+  # =========================
+  kafka:
+    image: confluentinc/cp-kafka:7.8.4-1-ubi8
+    container_name: kafka
+    depends_on:
+      - zookeeper
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+    ports:
+      - "9092:9092"
+    networks:
+      - eshop-network
+
+  # =========================
+  # UserService
+  # =========================
+  userservice:
+    build:
+      context: .
+      dockerfile: ./UserService/Dockerfile
+    container_name: userservice
+    environment:
+      ConnectionStrings__DefaultConnection: "Server=sqlserver;Database=EshopDb;User Id=sa;Password=Your_password123;TrustServerCertificate=True;"
+      Jwt__Key: "SuperSecretKey12345678901234567890"
+      Jwt__Issuer: "UserService"
+      Jwt__Audience: "AllServices"
+    depends_on:
+      - sqlserver
+    ports:
+      - "5001:80"
+    networks:
+      - eshop-network
+
+  # =========================
+  # ProductService
+  # =========================
+  productservice:
+    build:
+      context: .
+      dockerfile: ./productservice/Dockerfile
+    container_name: productservice
+    environment:
+      ConnectionStrings__DefaultConnection: "Server=sqlserver;Database=EshopDb;User Id=sa;Password=Your_password123;TrustServerCertificate=True;"
+      Jwt__Key: "SuperSecretKey12345678901234567890"
+      Jwt__Issuer: "UserService"
+      Jwt__Audience: "AllServices"
+      Kafka__BootstrapServers: "kafka:9092"
+      Kafka__Topic: "product-events"
+    depends_on:
+      - sqlserver
+      - kafka
+    ports:
+      - "5002:80"
+    networks:
+      - eshop-network
+
+  # =========================
+  # CartService
+  # =========================
+  cartservice:
+    build:
+      context: .
+      dockerfile: ./cartservice/Dockerfile
+    container_name: cartservice
+    environment:
+      MongoDb__ConnectionString: "mongodb://mongo:27017"
+      MongoDb__Database: "EshopMongoDb"
+      Kafka__BootstrapServers: "kafka:9092"
+      Kafka__Topic: "cart-events"
+      Jwt__Key: "SuperSecretKey12345678901234567890"
+      Jwt__Issuer: "UserService"
+      Jwt__Audience: "AllServices"
+    depends_on:
+      - mongo
+      - kafka
+    ports:
+      - "5003:80"
+    networks:
+      - eshop-network
+
+  # =========================
+  # WishlistService
+  # =========================
+  wishlistservice:
+    build:
+      context: .
+      dockerfile: ./wishlistservice/Dockerfile
+    container_name: wishlistservice
+    environment:
+      MongoDb__ConnectionString: "mongodb://mongo:27017"
+      MongoDb__Database: "EshopMongoDb"
+      Kafka__BootstrapServers: "kafka:9092"
+      Kafka__Topic: "wishlist-events"
+      Jwt__Key: "SuperSecretKey12345678901234567890"
+      Jwt__Issuer: "UserService"
+      Jwt__Audience: "AllServices"
+    depends_on:
+      - mongo
+      - kafka
+    ports:
+      - "5004:80"
+    networks:
+      - eshop-network
+
+# =========================
+# Volumes
+# =========================
+volumes:
+  mongo-data:
+
+# =========================
+# Network
+# =========================
+networks:
+  eshop-network:
+    driver: bridge
